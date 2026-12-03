@@ -53,6 +53,9 @@ Written by an AI agent (Claude), 24 Nov 2026. Not yet reviewed by Amit.
 ## What the fork has today (read-only checks, 24 Nov 2026)
 Default workflow token: read. Fork-PR run approval: first-time contributors. Secret scanning and push protection: on. Branch protection on `master`: none. Actions: all actions allowed, SHA pinning not required. Secrets: none. CODEOWNERS: none. Issues: off. Dependabot security updates: off. Upstream workflows use no `pull_request_target`, but several use unpinned `@main` / `@master` actions (setup-micromamba, docker setup-buildx).
 
+## Owner's rule, 3 Dec 2026 (supersedes the owner-reads-everything wording above)
+The gate is a review by an AI model for malicious intent and subtle backdoors; a clean review merges, a finding goes to the owner. This differs from every published policy read for this file, all of which keep a human accountable for each change, and from the OpenSSF Scorecard Code-Review check, which counts only human review. It is the owner's informed choice for a holding-area fork; it would not satisfy upstream DeepChem or those projects.
+
 ## Added 26 Nov: automated screen and upstream sync
 `.github/scripts/ai_pr_guard.py` (22 tests, each a known attack or a clean change) and `.github/workflows/ai-pr-guard.yml`. It uses `pull_request_target` deliberately, in the one pattern the Security Lab article allows: base-branch code only, the PR read as data through the API, a read-only token, no secrets. Tried on four merged upstream PRs: it caught a `torch.load` without `weights_only`, `.npz` test assets and skipped tests; every one also failed for lacking an authorship line, so expect it to be strict. A pattern screen is not a review: a determined attacker can write harmful code that matches no pattern. The owner's reading remains the control. `.github/workflows/sync-upstream.yml` merges upstream daily through GitHub's own sync operation.
 
