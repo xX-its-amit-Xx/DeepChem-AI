@@ -11,6 +11,8 @@ Rules are marked **In force** (true today, by practice or by a setting that is o
 3. A regression test that fails before the change and passes after, for any bug fix; tests added for any feature. Tests are never weakened or skipped to make a PR pass.
 4. Upstream style: yapf 0.32.0, flake8, mypy, doctest on modified files, numpy docstrings.
 5. Small and single-purpose. One concern per PR.
+
+Of these, the automated screen checks only the authorship line, the presence of a test and the size. The rest is for the reviewing model.
 6. Target the fork's default branch only.
 
 ## What is reviewed, and by whom

@@ -262,3 +262,52 @@ def test_more_agent_and_editor_config_paths_protected():
 
 def test_screen_output_does_not_promise_owner_reading():
     assert 'owner still reads' not in g.render([])
+
+
+# --- Second independent pass (Gemini 4 Carbon, 3 Dec 2026).
+
+
+def test_renaming_test_inside_tests_folder_is_caught():
+    f = run([
+        code('+x = 1'), {
+            'filename': 'deepchem/feat/tests/x_old.py',
+            'previous_filename': 'deepchem/feat/tests/test_x.py',
+            'status': 'renamed',
+            'additions': 0
+        }
+    ])
+    out = msgs(f)
+    assert 'no longer runs' in out and 'no test' in out
+
+
+def test_more_import_forms_flagged():
+    for patch in ('+import sys, subprocess as sp', '+import posix',
+                  '+x = 1; from subprocess import run',
+                  '+from os import (\n+    system, environ,\n+)',
+                  '+import os as o', '+import urllib3', '+import runpy',
+                  '+from torch import load'):
+        assert run([code(patch), TEST_FILE]), patch
+
+
+def test_safety_removal_not_masked_by_comment_or_other_assert():
+    patch = (' m = torch.load(\n-    weights_only=True,\n'
+             '+    # weights_only=True\n )')
+    assert 'removes a safety' in msgs(run([code(patch), TEST_FILE]))
+    patch = '-    weights_only=True,\n+    assert n > 0'
+    assert 'removes a safety' in msgs(run([code(patch), TEST_FILE]))
+
+
+def test_tls_verification_off_flagged():
+    assert run([code('+r = s.get(u, verify=False)'), TEST_FILE])
+
+
+def test_review_records_readme_and_nested_agent_config_protected():
+    for name in ('docs-ai/reviews/PR-0009.md', 'README.md', 'CONTRIBUTING.md',
+                 'deepchem/.claude/settings.json', 'a/b/.cursor/rules.mdc'):
+        assert 'protected' in msgs(run([code('+ok', name=name)])), name
+
+
+def test_cython_change_needs_a_test_and_more_data_formats():
+    assert 'no test' in msgs(run([code('+x = 1', name='deepchem/a.pyx')]))
+    for name in ('a/x.cif', 'a/x.xyz', 'a/x.fasta', 'a/x.xml'):
+        assert 'data file' in msgs(run([code('+1', name=name)])), name

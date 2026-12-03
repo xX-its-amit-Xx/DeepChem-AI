@@ -20,13 +20,17 @@ OWNER = 'OWNER'  # only the owner may approve; never auto-merge
 
 PROTECTED_PREFIXES = ('.github/', 'requirements/', 'docker/', 'scripts/',
                       '.cursor/', '.claude/', '.devcontainer/', '.vscode/',
-                      '.gemini/', '.codex/', '.windsurf/', '.idea/')
+                      '.gemini/', '.codex/', '.windsurf/', '.idea/',
+                      'docs-ai/')
+# Agent and editor configuration folders are protected at any depth.
+PROTECTED_ANYWHERE = ('/.claude/', '/.cursor/', '/.gemini/', '/.codex/',
+                      '/.windsurf/', '/.vscode/', '/.github/')
 PROTECTED_FILES = {
     'setup.py', 'setup.cfg', 'pyproject.toml', 'manifest.in', 'conftest.py',
     'ai_contributing.md', 'claude.md', 'agents.md', 'gemini.md', '.cursorrules',
     '.gitattributes', '.gitmodules', 'codeowners', 'security.md',
     '.pre-commit-config.yaml', 'tox.ini', 'pytest.ini', 'makefile',
-    'dockerfile'
+    'dockerfile', 'readme.md', 'contributing.md'
 }
 DEPENDENCY_HINTS = ('requirements', 'environment', 'env_', 'pipfile',
                     'poetry.lock', 'uv.lock', 'conda')
@@ -39,13 +43,19 @@ UNSAFE_DATA_EXT = ('.pkl', '.pickle', '.joblib', '.pt', '.pth', '.ckpt',
 # Data a reviewer cannot judge by reading a diff (possible poisoning).
 DATA_EXT = ('.csv', '.tsv', '.sdf', '.smi', '.mol', '.mol2', '.pdb', '.json',
             '.jsonl', '.parquet', '.feather', '.xlsx', '.xls', '.db',
-            '.sqlite', '.arrow', '.lmdb')
+            '.sqlite', '.arrow', '.lmdb', '.cif', '.xyz', '.pdbqt',
+            '.fasta', '.fa', '.xml', '.gro', '.dcd', '.xtc')
 CODE_EXT = ('.py', '.pyx', '.pyi', '.sh', '.yml', '.yaml', '.cfg', '.toml')
 DOC_EXT = ('.md', '.rst', '.txt')
 DOC_CHECKS = ('new external URL', 'installs or downloads software')
 MAX_FILES = 40
 MAX_ADDED_LINES = 1500
 
+RISKY_MODULES = (r'subprocess|socket|http|urllib\d?|requests|httpx|'
+                 r'aiohttp|ftplib|smtplib|paramiko|pty|ctypes|cffi|marshal|'
+                 r'pickle|cPickle|dill|joblib|shelve|builtins|importlib|'
+                 r'telnetlib|xmlrpc|webbrowser|posix|nt|code|codeop|runpy|'
+                 r'asyncio\.subprocess')
 # Patterns in ADDED lines of code. (regex, level, message)
 CODE_PATTERNS = [
     (r'\bpickle\.loads?\(|\bcPickle\b|\bdill\.loads?\(|\bjoblib\.load\(',
@@ -59,16 +69,19 @@ CODE_PATTERNS = [
      OWNER, 'dynamic code execution'),
     # "from x import y" and "import x as y" hide the dotted names that the
     # other patterns look for, so the import itself is flagged.
-    (r'^\s*(from|import)\s+(subprocess|socket|http|urllib|requests|httpx|'
-     r'aiohttp|ftplib|smtplib|paramiko|pty|ctypes|cffi|marshal|pickle|'
-     r'cPickle|dill|joblib|builtins|importlib|telnetlib|xmlrpc|webbrowser)'
-     r'\b|^\s*from\s+os\s+import\s+[^\n]*\b(system|popen|environ|getenv|'
-     r'putenv|exec\w*|spawn\w*|startfile)\b', OWNER,
+    (r'(^|;)\s*from\s+(' + RISKY_MODULES + r')\b|'
+     r'(^|;)\s*import\s+[^\n]*\b(' + RISKY_MODULES + r')\b|'
+     r'\bimport\s+os\s+as\b|\bfrom\s+os\s+import\s*\(|'
+     r'\bfrom\s+os\s+import\s+[^\n]*\b(system|popen|environ|getenv|'
+     r'putenv|exec\w*|spawn\w*|startfile)\b|'
+     r'\bfrom\s+torch\s+import\s+[^\n]*\bload\b', OWNER,
      'imports a module or name that can run commands, reach the network '
      'or load pickled data'),
     (r'\bos\.(system|popen|exec[lv]p?e?|spawn\w*)\s*\(|\bsubprocess\.|\bpty\.',
      OWNER, 'runs an operating-system command'),
     (r'shell\s*=\s*True', OWNER, 'shell=True'),
+    (r'verify\s*=\s*False|check_hostname\s*=\s*False|CERT_NONE', OWNER,
+     'turns off certificate checking'),
     (r'\b(base64\.b(64|32|16|85)decode|codecs\.decode|bytes\.fromhex|'
      r'marshal\.loads|zlib\.decompress)\s*\(', OWNER,
      'decodes hidden content (possible obfuscation)'),
@@ -91,9 +104,11 @@ CODE_PATTERNS = [
     (r'[A-Za-z0-9+/=]{200,}', OWNER, 'long encoded blob'),
 ]
 # Safety checks whose REMOVAL matters, counted in removed and added lines.
-SAFETY_TOKENS = (r'weights_only\s*=\s*True|allow_pickle\s*=\s*False|'
-                 r'verify\s*=\s*True|safe_load|SafeLoader|^\s*raise\b|'
-                 r'^\s*assert\b')
+# Each is counted on its own, so adding one kind cannot hide removing
+# another.
+SAFETY_TOKENS = (r'weights_only\s*=\s*True', r'allow_pickle\s*=\s*False',
+                 r'verify\s*=\s*True', r'safe_load|SafeLoader',
+                 r'^\s*raise\b', r'^\s*assert\b')
 # Test weakening, checked in added lines of test files.
 TEST_WEAKENING = [
     (r'pytest\.mark\.(skip|xfail)|unittest\.skip|pytest\.skip\(|'
@@ -166,8 +181,17 @@ def strip_comments(lines):
 
 
 def is_test(path):
+    """True for anything in a test folder or named like a test."""
     base = path.rsplit('/', 1)[-1]
-    return '/tests/' in path or '/test/' in path or base.startswith('test_')
+    full = '/' + path
+    return '/tests/' in full or '/test/' in full or base.startswith('test_')
+
+
+def runs_as_test(path):
+    """True only for a file pytest would collect: test_*.py or *_test.py."""
+    base = path.rsplit('/', 1)[-1]
+    return base.endswith('.py') and (base.startswith('test_') or
+                                     base.endswith('_test.py'))
 
 
 def review(files, pr):
@@ -209,7 +233,8 @@ def review(files, pr):
 
         if hidden_chars(path) or mixed_script(path) or '..' in path:
             add(BLOCK, path, 'suspicious file name')
-        if low.startswith(PROTECTED_PREFIXES) or base in PROTECTED_FILES:
+        if (low.startswith(PROTECTED_PREFIXES) or base in PROTECTED_FILES or
+                any(d in '/' + low for d in PROTECTED_ANYWHERE)):
             add(OWNER, path, 'protected path (CI, build, packaging or '
                 'agent configuration)')
         if any(h in base for h in DEPENDENCY_HINTS):
@@ -227,7 +252,9 @@ def review(files, pr):
             if (prev.startswith(PROTECTED_PREFIXES) or
                     prev.rsplit('/', 1)[-1] in PROTECTED_FILES):
                 add(OWNER, path, 'renames or moves a protected path')
-            if is_test(prev) and not (is_test(low) and low.endswith('.py')):
+            if any(h in prev.rsplit('/', 1)[-1] for h in DEPENDENCY_HINTS):
+                add(OWNER, path, 'renames a dependency file')
+            if runs_as_test(prev) and not runs_as_test(low):
                 add(BLOCK, path, 'renames a test file so it no longer runs')
         if low.endswith(DATA_EXT):
             add(OWNER, path, 'data file: content cannot be judged from a '
@@ -253,11 +280,14 @@ def review(files, pr):
         bare = '\n'.join(strip_comments(lines))
         gone = removed_lines(patch)
         if not is_doc and not is_test(low):
-            lost = sum(bool(re.search(SAFETY_TOKENS, ln)) for ln in gone)
-            kept = sum(bool(re.search(SAFETY_TOKENS, ln)) for ln in lines)
-            if lost > kept:
-                add(OWNER, path, 'removes a safety check or error (%d '
-                    'removed, %d added)' % (lost, kept))
+            new_bare = strip_comments(lines)
+            old_bare = strip_comments(gone)
+            for tok in SAFETY_TOKENS:
+                lost = sum(bool(re.search(tok, ln)) for ln in old_bare)
+                kept = sum(bool(re.search(tok, ln)) for ln in new_bare)
+                if lost > kept:
+                    add(OWNER, path, 'removes a safety check or error (%d '
+                        'removed, %d added)' % (lost, kept))
         for rx, level, msg in CODE_PATTERNS:
             # Prose that describes an attack is not the attack: in documents
             # only links and install commands are checked (plus the hidden
@@ -267,7 +297,7 @@ def review(files, pr):
             if re.search(rx, text, re.M) or re.search(rx, bare, re.M):
                 add(level, path, msg)
         if is_test(low):
-            if status != 'removed':
+            if status not in ('removed', 'renamed') and runs_as_test(low):
                 tests_changed = True
             for rx, msg in TEST_WEAKENING:
                 if re.search(rx, text, re.M):
@@ -277,7 +307,7 @@ def review(files, pr):
             if lost > gained:
                 add(OWNER, path, 'removes more assertions (%d) than it adds '
                     '(%d)' % (lost, gained))
-        elif low.endswith('.py') and low.startswith('deepchem/'):
+        elif low.endswith(('.py', '.pyx')) and low.startswith('deepchem/'):
             code_changed = True
 
     if total_added > MAX_ADDED_LINES:
