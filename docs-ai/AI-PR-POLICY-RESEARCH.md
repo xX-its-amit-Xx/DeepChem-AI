@@ -29,6 +29,7 @@ Written by an AI agent (Claude), 24 Nov 2026. Not yet reviewed by Amit.
 
 ## 3. CI safety for untrusted PRs
 - **`pull_request_target`** runs with a write token and secrets. Checking out PR code under it is "a dangerous practice that may lead to repository compromise" (GitHub Security Lab, 2021, example updated 2026). Even without secrets the write token sits in memory (and on disk without `persist-credentials: false`). Label-gating ("safe to test") "is still prone to a race condition", because the attacker can push after approval. GitHub's hardening guide: avoid it unless necessary; use `workflow_run` to separate privilege.
+- **Correction, 3 Dec 2026 (read on the raw GitHub page "Securely using pull_request_target"):** GitHub now adds a default policy that "blocks the pull_request_target event in public repositories", enforced from 2 Dec 2026. A repository that needs the trigger must "create or update an applicable Actions event policy that explicitly allows pull_request_target". This file's earlier text, written in November, did not know this, and the guard workflow built on it failed to start on its first real pull request. The alternative GitHub recommends, the plain `pull_request` trigger, runs the workflow file from the pull request itself, so a pull request could edit its own guard.
 - **Untrusted text in workflows:** `${{ }}` is substituted before the shell runs, so a PR title can become commands. Fix: pass it through `env:` and quote `"$TITLE"`. Branch names and email addresses can carry shell characters too.
 - **Approval before runs:** for public forks, maintainers can require approval; the options are first-time contributors new to GitHub, first-time contributors, or all external contributors (strictest). Check changes under `.github/workflows/` before approving; unapproved runs expire after 30 days.
 - **Token:** default `GITHUB_TOKEN` read-only, grant more per job via `permissions:`. Pin actions "to a commit SHA". Self-hosted runners "should almost never be used for public repositories".
@@ -65,6 +66,7 @@ The gate is a review by an AI model for malicious intent and subtle backdoors; a
 3. Require actions pinned to a commit SHA; then pin the `@main`/`@master` ones in a PR.
 4. Disable workflows that publish (release, mini_build Docker push, website dispatch) on the fork.
 5. Add `.github/CODEOWNERS` covering `.github/`, `setup.py`, `requirements/`, `docker/`, `scripts/`, agent-config files and `AI_CONTRIBUTING.md`, owner Amit; enable "Require review from Code Owners".
+5a. **Needed before the guard runs at all:** an Actions event policy allowing `pull_request_target` for this repository; or decide to switch the guard to `pull_request`.
 6. Required status checks (`AI PR guard`, formatting, core tests) once they run green on the fork; add a `merge_group` trigger, then enable the merge queue.
 7. Enable Dependabot alerts and security updates; enable private vulnerability reporting (AI_CONTRIBUTING.md points people to it).
 8. Create a `staging` branch only if volume justifies it.
