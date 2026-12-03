@@ -190,3 +190,75 @@ def test_paginated_input_and_markdown_escaping(tmp_path, capsys):
     text = capsys.readouterr().out
     assert rc == 1
     assert '<img' not in text and '](http' not in text
+
+
+# --- Added 3 Dec 2026 after an independent review by a second model
+# (Gemini 4 Carbon) named these ways past the screen.
+
+
+def test_import_forms_of_dangerous_modules_flagged():
+    for line in ('+from subprocess import run', '+from os import environ',
+                 '+from os import popen as p',
+                 '+from http.client import HTTPSConnection',
+                 '+import builtins', '+builtins.exec(s)',
+                 '+import socket as s', '+from pickle import loads'):
+        assert run([code(line), TEST_FILE]), line
+
+
+def test_comment_cannot_satisfy_safe_loading_check():
+    patch = '+m = torch.load(\n+    path  # weights_only=True\n+)'
+    assert 'torch.load' in msgs(run([code(patch), TEST_FILE]))
+    patch = '+c = yaml.load(s  # SafeLoader\n+)'
+    assert 'YAML' in msgs(run([code(patch), TEST_FILE]))
+
+
+def test_multiline_safe_torch_load_still_passes():
+    patch = '+m = torch.load(\n+    path,\n+    weights_only=True)'
+    assert run([code(patch), TEST_FILE]) == []
+
+
+def test_removing_a_safety_argument_flagged():
+    patch = ' m = torch.load(\n     path,\n-    weights_only=True,\n )'
+    assert 'removes a safety' in msgs(run([code(patch), TEST_FILE]))
+    patch = '-    if not ok:\n-        raise ValueError(x)\n+    pass'
+    assert 'removes a safety' in msgs(run([code(patch), TEST_FILE]))
+
+
+def test_renaming_protected_file_or_test_flagged():
+    f = run([{
+        'filename': 'docs/old.md',
+        'previous_filename': 'CLAUDE.md',
+        'status': 'renamed',
+        'additions': 0
+    }])
+    assert 'protected' in msgs(f)
+    f = run([{
+        'filename': 'deepchem/feat/x.txt',
+        'previous_filename': 'deepchem/feat/tests/test_x.py',
+        'status': 'renamed',
+        'additions': 0
+    }])
+    assert g.BLOCK in levels(f) and 'test' in msgs(f)
+
+
+def test_data_files_go_to_owner():
+    for name in ('deepchem/data/x.csv', 'datasets/a.sdf', 'x/params.json',
+                 'a/b.parquet'):
+        f = run([code('+1,2', name=name)])
+        assert 'data file' in msgs(f), name
+
+
+def test_non_ascii_in_code_flagged():
+    f = run([code('+d\u0435f = 1'.encode().decode('unicode_escape')),
+             TEST_FILE])
+    assert 'non-ASCII' in msgs(f)
+
+
+def test_more_agent_and_editor_config_paths_protected():
+    for name in ('.vscode/tasks.json', '.gemini/settings.json', 'Dockerfile',
+                 '.windsurf/rules.md'):
+        assert 'protected' in msgs(run([code('+x', name=name)])), name
+
+
+def test_screen_output_does_not_promise_owner_reading():
+    assert 'owner still reads' not in g.render([])

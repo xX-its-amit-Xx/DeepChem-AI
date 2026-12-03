@@ -57,7 +57,7 @@ Default workflow token: read. Fork-PR run approval: first-time contributors. Sec
 The gate is a review by an AI model for malicious intent and subtle backdoors; a clean review merges, a finding goes to the owner. This differs from every published policy read for this file, all of which keep a human accountable for each change, and from the OpenSSF Scorecard Code-Review check, which counts only human review. It is the owner's informed choice for a holding-area fork; it would not satisfy upstream DeepChem or those projects.
 
 ## Added 26 Nov: automated screen and upstream sync
-`.github/scripts/ai_pr_guard.py` (22 tests, each a known attack or a clean change) and `.github/workflows/ai-pr-guard.yml`. It uses `pull_request_target` deliberately, in the one pattern the Security Lab article allows: base-branch code only, the PR read as data through the API, a read-only token, no secrets. Tried on four merged upstream PRs: it caught a `torch.load` without `weights_only`, `.npz` test assets and skipped tests; every one also failed for lacking an authorship line, so expect it to be strict. A pattern screen is not a review: a determined attacker can write harmful code that matches no pattern. The owner's reading remains the control. `.github/workflows/sync-upstream.yml` merges upstream daily through GitHub's own sync operation.
+`.github/scripts/ai_pr_guard.py` (31 tests, each a known attack or a clean change; 9 were added on 3 Dec after a second model, Gemini 4 Carbon, reviewed the guard and named ways past it) and `.github/workflows/ai-pr-guard.yml`. It uses `pull_request_target` deliberately, in the one pattern the Security Lab article allows: base-branch code only, the PR read as data through the API, a read-only token, no secrets. Tried on four merged upstream PRs: it caught a `torch.load` without `weights_only`, `.npz` test assets and skipped tests; every one also failed for lacking an authorship line, so expect it to be strict. A pattern screen is not a review: a determined attacker can write harmful code that matches no pattern. The model review for malicious intent is the control (owner's rule, 3 Dec); the screen only narrows what that review must catch. `.github/workflows/sync-upstream.yml` merges upstream daily through GitHub's own sync operation.
 
 ## Recommended settings (PROPOSALS ONLY, in order; nothing was changed)
 1. Branch protection or a ruleset on `master`: require a PR, 1 approval, dismiss stale approvals, block force pushes and deletion, include administrators.
@@ -66,7 +66,7 @@ The gate is a review by an AI model for malicious intent and subtle backdoors; a
 4. Disable workflows that publish (release, mini_build Docker push, website dispatch) on the fork.
 5. Add `.github/CODEOWNERS` covering `.github/`, `setup.py`, `requirements/`, `docker/`, `scripts/`, agent-config files and `AI_CONTRIBUTING.md`, owner Amit; enable "Require review from Code Owners".
 6. Required status checks (`AI PR guard`, formatting, core tests) once they run green on the fork; add a `merge_group` trigger, then enable the merge queue.
-7. Enable Dependabot alerts and security updates; enable private vulnerability reporting (the README points people to it).
+7. Enable Dependabot alerts and security updates; enable private vulnerability reporting (AI_CONTRIBUTING.md points people to it).
 8. Create a `staging` branch only if volume justifies it.
 9. Keep: no secrets on the fork, no self-hosted runners, token read-only.
 10. Re-enable issues only if wanted (needed for duplicate triage).

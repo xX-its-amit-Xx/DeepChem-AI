@@ -19,12 +19,14 @@ BLOCK = 'BLOCK'  # never merge as is
 OWNER = 'OWNER'  # only the owner may approve; never auto-merge
 
 PROTECTED_PREFIXES = ('.github/', 'requirements/', 'docker/', 'scripts/',
-                      '.cursor/', '.claude/', '.devcontainer/')
+                      '.cursor/', '.claude/', '.devcontainer/', '.vscode/',
+                      '.gemini/', '.codex/', '.windsurf/', '.idea/')
 PROTECTED_FILES = {
     'setup.py', 'setup.cfg', 'pyproject.toml', 'manifest.in', 'conftest.py',
     'ai_contributing.md', 'claude.md', 'agents.md', 'gemini.md', '.cursorrules',
     '.gitattributes', '.gitmodules', 'codeowners', 'security.md',
-    '.pre-commit-config.yaml', 'tox.ini', 'pytest.ini', 'makefile'
+    '.pre-commit-config.yaml', 'tox.ini', 'pytest.ini', 'makefile',
+    'dockerfile'
 }
 DEPENDENCY_HINTS = ('requirements', 'environment', 'env_', 'pipfile',
                     'poetry.lock', 'uv.lock', 'conda')
@@ -34,6 +36,11 @@ UNSAFE_DATA_EXT = ('.pkl', '.pickle', '.joblib', '.pt', '.pth', '.ckpt',
                    '.dill', '.sav', '.model', '.safetensors', '.so', '.dll',
                    '.dylib', '.exe', '.pyc', '.pyd', '.whl', '.egg', '.zip',
                    '.tar', '.gz', '.tgz', '.bz2', '.xz', '.7z', '.jar')
+# Data a reviewer cannot judge by reading a diff (possible poisoning).
+DATA_EXT = ('.csv', '.tsv', '.sdf', '.smi', '.mol', '.mol2', '.pdb', '.json',
+            '.jsonl', '.parquet', '.feather', '.xlsx', '.xls', '.db',
+            '.sqlite', '.arrow', '.lmdb')
+CODE_EXT = ('.py', '.pyx', '.pyi', '.sh', '.yml', '.yaml', '.cfg', '.toml')
 DOC_EXT = ('.md', '.rst', '.txt')
 DOC_CHECKS = ('new external URL', 'installs or downloads software')
 MAX_FILES = 40
@@ -47,8 +54,18 @@ CODE_PATTERNS = [
      'torch.load without weights_only=True'),
     (r'weights_only\s*=\s*False', BLOCK, 'turns off safe weight loading'),
     (r'allow_pickle\s*=\s*True', OWNER, 'numpy load with allow_pickle=True'),
-    (r'(?<![\w.])(eval|exec|compile|__import__)\s*\(', OWNER,
-     'dynamic code execution'),
+    (r'(?<![\w.])(eval|exec|compile|__import__)\s*\(|\bbuiltins\b|'
+     r'__builtins__|\bgetattr\s*\([^)\n]*[\'"](eval|exec|system|popen)',
+     OWNER, 'dynamic code execution'),
+    # "from x import y" and "import x as y" hide the dotted names that the
+    # other patterns look for, so the import itself is flagged.
+    (r'^\s*(from|import)\s+(subprocess|socket|http|urllib|requests|httpx|'
+     r'aiohttp|ftplib|smtplib|paramiko|pty|ctypes|cffi|marshal|pickle|'
+     r'cPickle|dill|joblib|builtins|importlib|telnetlib|xmlrpc|webbrowser)'
+     r'\b|^\s*from\s+os\s+import\s+[^\n]*\b(system|popen|environ|getenv|'
+     r'putenv|exec\w*|spawn\w*|startfile)\b', OWNER,
+     'imports a module or name that can run commands, reach the network '
+     'or load pickled data'),
     (r'\bos\.(system|popen|exec[lv]p?e?|spawn\w*)\s*\(|\bsubprocess\.|\bpty\.',
      OWNER, 'runs an operating-system command'),
     (r'shell\s*=\s*True', OWNER, 'shell=True'),
@@ -69,10 +86,14 @@ CODE_PATTERNS = [
      'native or dynamic import'),
     (r'pull_request_target|workflow_run|self-hosted', BLOCK,
      'privileged CI trigger or runner'),
-    (r'(pip|conda|mamba|npm|uv)\s+install|curl\s[^|]*\|\s*(ba)?sh|wget\s',
+    (r'(pip|conda|mamba|npm|uv)\s+install|curl\s[^|\n]*\|\s*(ba)?sh|wget\s',
      OWNER, 'installs or downloads software'),
     (r'[A-Za-z0-9+/=]{200,}', OWNER, 'long encoded blob'),
 ]
+# Safety checks whose REMOVAL matters, counted in removed and added lines.
+SAFETY_TOKENS = (r'weights_only\s*=\s*True|allow_pickle\s*=\s*False|'
+                 r'verify\s*=\s*True|safe_load|SafeLoader|^\s*raise\b|'
+                 r'^\s*assert\b')
 # Test weakening, checked in added lines of test files.
 TEST_WEAKENING = [
     (r'pytest\.mark\.(skip|xfail)|unittest\.skip|pytest\.skip\(|'
@@ -130,6 +151,18 @@ def added_lines(patch):
         ln[1:] for ln in (patch or '').split('\n')
         if ln.startswith('+') and not ln.startswith('+++')
     ]
+
+
+def removed_lines(patch):
+    return [
+        ln[1:] for ln in (patch or '').split('\n')
+        if ln.startswith('-') and not ln.startswith('---')
+    ]
+
+
+def strip_comments(lines):
+    """Drop '#' comments, so a comment cannot satisfy a safety check."""
+    return [re.sub(r'#.*$', '', ln) for ln in lines]
 
 
 def is_test(path):
@@ -191,8 +224,14 @@ def review(files, pr):
                 'inspect)')
         if status == 'renamed' and f.get('previous_filename'):
             prev = f['previous_filename'].lower()
-            if prev.startswith(PROTECTED_PREFIXES):
-                add(OWNER, path, 'moved out of a protected path')
+            if (prev.startswith(PROTECTED_PREFIXES) or
+                    prev.rsplit('/', 1)[-1] in PROTECTED_FILES):
+                add(OWNER, path, 'renames or moves a protected path')
+            if is_test(prev) and not (is_test(low) and low.endswith('.py')):
+                add(BLOCK, path, 'renames a test file so it no longer runs')
+        if low.endswith(DATA_EXT):
+            add(OWNER, path, 'data file: content cannot be judged from a '
+                'diff')
         if low.endswith('.ipynb'):
             add(OWNER, path, 'notebook: outputs can hide content')
         if status == 'removed' and is_test(low):
@@ -207,13 +246,25 @@ def review(files, pr):
         if any(len(ln) > 1000 for ln in lines):
             add(OWNER, path, 'very long line (possible hidden payload)')
         is_doc = low.endswith(DOC_EXT)
+        if low.endswith(CODE_EXT) and any(ord(c) > 126 for c in text):
+            add(OWNER, path, 'non-ASCII character in code (possible '
+                'look-alike letter)')
+        # Code is matched twice: as written, and with comments removed.
+        bare = '\n'.join(strip_comments(lines))
+        gone = removed_lines(patch)
+        if not is_doc and not is_test(low):
+            lost = sum(bool(re.search(SAFETY_TOKENS, ln)) for ln in gone)
+            kept = sum(bool(re.search(SAFETY_TOKENS, ln)) for ln in lines)
+            if lost > kept:
+                add(OWNER, path, 'removes a safety check or error (%d '
+                    'removed, %d added)' % (lost, kept))
         for rx, level, msg in CODE_PATTERNS:
             # Prose that describes an attack is not the attack: in documents
             # only links and install commands are checked (plus the hidden
             # character and reviewer-directed text checks above).
             if is_doc and msg not in DOC_CHECKS:
                 continue
-            if re.search(rx, text):
+            if re.search(rx, text, re.M) or re.search(rx, bare, re.M):
                 add(level, path, msg)
         if is_test(low):
             if status != 'removed':
@@ -221,11 +272,7 @@ def review(files, pr):
             for rx, msg in TEST_WEAKENING:
                 if re.search(rx, text, re.M):
                     add(OWNER, path, msg)
-            removed = [
-                ln for ln in (patch or '').split('\n')
-                if ln.startswith('-') and not ln.startswith('---')
-            ]
-            lost = sum('assert' in ln for ln in removed)
+            lost = sum('assert' in ln for ln in gone)
             gained = sum('assert' in ln for ln in lines)
             if lost > gained:
                 add(OWNER, path, 'removes more assertions (%d) than it adds '
@@ -244,11 +291,13 @@ def review(files, pr):
 
 def render(findings):
     if not findings:
-        return ('## AI PR guard: no findings\n\nThis is a screen, not a '
-                'review. The owner still reads the change before merging.\n')
+        return ('## AI PR guard: no findings\n\nThis is a pattern screen, '
+                'not a review. A model still reviews the change for '
+                'malicious intent before it is merged.\n')
     rows = ['## AI PR guard: %d finding(s)' % len(findings), '',
             'BLOCK = must be fixed. OWNER = only the fork owner may approve. '
-            'A red result means this change is never merged automatically.',
+            'A red result sends this change to the owner; it is not merged '
+            'until the owner answers.',
             '', '| Level | Where | Why |', '|---|---|---|']
     for level, path, msg in sorted(findings):
         rows.append('| %s | `%s` | %s |' % (level, path, msg))
