@@ -311,3 +311,22 @@ def test_cython_change_needs_a_test_and_more_data_formats():
     assert 'no test' in msgs(run([code('+x = 1', name='deepchem/a.pyx')]))
     for name in ('a/x.cif', 'a/x.xyz', 'a/x.fasta', 'a/x.xml'):
         assert 'data file' in msgs(run([code('+1', name=name)])), name
+
+
+# --- Third independent pass: three narrow regressions it found.
+
+
+def test_regressions_from_round_two_are_closed():
+    f = run([{
+        'filename': 'docs/cli.sh',
+        'previous_filename': 'deepchem/tests/test_cli.sh',
+        'status': 'renamed',
+        'additions': 0
+    }])
+    assert 'no longer runs' in msgs(f)
+    patch = '-    r = c.get(u + "#v1", verify=True)\n+    r = c.get(u + "#v1")'
+    f = run([code(patch, name='examples/fetch.py')])
+    assert 'removes a safety' in msgs(f)
+    patch = '-    raise ValueError(x)\n+    pass'
+    f = run([code(patch, name='tests/helpers.py')])
+    assert 'removes a safety' in msgs(f)

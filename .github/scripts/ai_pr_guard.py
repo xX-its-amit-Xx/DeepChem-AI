@@ -254,7 +254,9 @@ def review(files, pr):
                 add(OWNER, path, 'renames or moves a protected path')
             if any(h in prev.rsplit('/', 1)[-1] for h in DEPENDENCY_HINTS):
                 add(OWNER, path, 'renames a dependency file')
-            if runs_as_test(prev) and not runs_as_test(low):
+            if ((runs_as_test(prev) or
+                 (is_test(prev) and not is_test(low))) and
+                    not runs_as_test(low)):
                 add(BLOCK, path, 'renames a test file so it no longer runs')
         if low.endswith(DATA_EXT):
             add(OWNER, path, 'data file: content cannot be judged from a '
@@ -279,9 +281,9 @@ def review(files, pr):
         # Code is matched twice: as written, and with comments removed.
         bare = '\n'.join(strip_comments(lines))
         gone = removed_lines(patch)
-        if not is_doc and not is_test(low):
+        if not is_doc:
             new_bare = strip_comments(lines)
-            old_bare = strip_comments(gone)
+            old_bare = gone  # as written: a "#" may sit inside a string
             for tok in SAFETY_TOKENS:
                 lost = sum(bool(re.search(tok, ln)) for ln in old_bare)
                 kept = sum(bool(re.search(tok, ln)) for ln in new_bare)
